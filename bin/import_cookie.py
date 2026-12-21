@@ -3,7 +3,7 @@
 
 写入 ~/.pinduoduo-mcp/session.json（0600），不回显 cookie 值。
 格式与闲鱼那次一致：Chrome cookie 导出扩展的 JSON 数组，
-导出 mobile.yangkeduo.com 域完整 cookie。详见 CONNECTOR.md。
+导出 mobile.yangkeduo.com 域完整 cookie。详见 README.md。
 """
 
 import os

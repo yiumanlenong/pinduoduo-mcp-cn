@@ -6,8 +6,13 @@
     python3 bin/client.py list [--status 全部|待付款|拼团中|待发货|待收货|待评价]
                                [--limit N] [--raw]
     python3 bin/client.py detail <订单号>
+    python3 bin/client.py search <关键词> [--limit N]
+    python3 bin/client.py stats
+    python3 bin/client.py user-info
+    python3 bin/client.py addresses
+    python3 bin/client.py coupons [--type 平台券全部] [--limit N]
 
-凭证在 ~/.pinduoduo-mcp/session.json（0600），导入见 CONNECTOR.md。
+凭证在 ~/.pinduoduo-mcp/session.json（0600），导入见 README.md。
 全部只读，不回显 cookie 值。
 """
 
@@ -36,6 +41,16 @@ def main(argv=None):
     p_list.add_argument("--raw", action="store_true", help="输出接口原始 JSON")
     p_detail = sub.add_parser("detail", help="按订单号查一单")
     p_detail.add_argument("order_sn", help="订单号，如 260101-000000000000001")
+    p_search = sub.add_parser("search", help="在自己的订单里按关键词搜索")
+    p_search.add_argument("keyword", help="关键词（商品名/店铺/订单号）")
+    p_search.add_argument("--limit", type=int, default=None, help="最多返回条数")
+    sub.add_parser("stats", help="订单按状态/按月统计")
+    sub.add_parser("user-info", help="账号信息（昵称等）")
+    sub.add_parser("addresses", help="收货地址列表")
+    p_coupons = sub.add_parser("coupons", help="优惠券列表")
+    p_coupons.add_argument("--type", default="平台券全部",
+                           help="平台券全部/商家券全部/多多支付券等")
+    p_coupons.add_argument("--limit", type=int, default=None, help="最多返回条数")
     args = parser.parse_args(argv)
 
     try:
@@ -45,8 +60,20 @@ def main(argv=None):
             result = client.list_orders(
                 status=args.status, limit=args.limit, raw=args.raw
             )
-        else:
+        elif args.cmd == "detail":
             result = client.get_order_detail(args.order_sn)
+        elif args.cmd == "search":
+            result = client.search_orders(args.keyword, limit=args.limit)
+        elif args.cmd == "stats":
+            result = client.order_stats()
+        elif args.cmd == "user-info":
+            result = client.user_info()
+        elif args.cmd == "addresses":
+            result = client.list_addresses()
+        else:
+            result = client.list_coupons(
+                coupon_type=args.type, limit=args.limit
+            )
     except (client.AuthError, client.ApiError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False, indent=2))
         return 1

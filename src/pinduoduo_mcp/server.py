@@ -5,10 +5,15 @@ MCP（模型上下文协议）server：让 AI 助手通过标准协议调用本�
 - auth_status：查看 cookie 登录凭证导入状态（不回显 cookie 值）
 - list_orders：分页查询买家订单，可按状态筛选
 - get_order_detail：按订单号查一单（来自列表接口原始数据）
+- search_orders：在自己的订单里按关键词搜索（本地过滤）
+- order_stats：订单按状态/按月统计（本地聚合）
+- user_info：账号信息（昵称、头像等）
+- list_addresses：收货地址列表
+- list_coupons：优惠券列表（按平台券/商家券/多多支付券分类）
 
 凭证来自用户在自己浏览器登录 mobile.yangkeduo.com 后导出的完整
 cookie，存放在 ~/.pinduoduo-mcp/session.json（0600），可用环境变量
-PINDUODUO_SESSION_FILE 覆盖路径。导入方法见 CONNECTOR.md。
+PINDUODUO_SESSION_FILE 覆盖路径。导入方法见 README.md。
 全部只读：不下单、不付款、不确认收货、不申请退款。
 """
 
@@ -55,7 +60,7 @@ def list_orders(
       金额单位元；接口金额与实付可能差几分，以详情页为准。
 
     返回 count、complete（是否确认拉到底）、orders。
-    需要先导入 cookie（见 CONNECTOR.md）；未导入或登录失效时
+    需要先导入 cookie（见 README.md）；未导入或登录失效时
     返回 error 字段说明导入方法，不会崩溃。
     """
     try:
@@ -77,6 +82,70 @@ def get_order_detail(order_sn: str) -> dict:
     """
     try:
         return client.get_order_detail(order_sn)
+    except (client.AuthError, client.ApiError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def search_orders(keyword: str, limit: Optional[int] = None) -> dict:
+    """在自己的拼多多订单里按关键词搜索（只读）。
+
+    匹配商品名、规格、店铺名、订单号，数据来自订单列表本地过滤。
+    注意：这是搜已买订单；拼多多商品搜索接口需要防爬签名，
+    纯 cookie 直连被拒绝（实测），本工具不提供商品搜索。
+    """
+    try:
+        return client.search_orders(keyword, limit=limit)
+    except (client.AuthError, client.ApiError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def order_stats() -> dict:
+    """拼多多订单统计（只读）：总单数、接口金额合计、按状态和按月汇总。
+
+    金额是接口 order_amount 合计，含已退款订单，与实付可能差几分，
+    结合 by_status 解读。
+    """
+    try:
+        return client.order_stats()
+    except (client.AuthError, client.ApiError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def user_info() -> dict:
+    """拼多多账号信息（只读）：昵称、头像、性别、是否装有 App。"""
+    try:
+        return client.user_info()
+    except (client.AuthError, client.ApiError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def list_addresses() -> dict:
+    """拼多多收货地址列表（只读）：姓名、手机号、省市区、详细地址、
+    是否默认。用户自己的地址簿，仅供本人查询，不要外发。"""
+    try:
+        return client.list_addresses()
+    except (client.AuthError, client.ApiError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def list_coupons(
+    coupon_type: str = "平台券全部", limit: Optional[int] = None
+) -> dict:
+    """拼多多优惠券列表（只读）。
+
+    coupon_type 可选：平台券全部/平台券即将过期/平台券新获得/
+    平台券推荐好券/平台券全场通用/商家券全部/商家券快过期/
+    商家券新获得/多多支付券。
+    返回 count、total_size、coupons（接口原始对象；开发时测试账号
+    各类均为 0 张，单张券字段结构未实测）。
+    """
+    try:
+        return client.list_coupons(coupon_type=coupon_type, limit=limit)
     except (client.AuthError, client.ApiError) as e:
         return {"error": str(e)}
 

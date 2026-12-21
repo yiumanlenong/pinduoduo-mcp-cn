@@ -20,8 +20,12 @@ cookie（浏览器小饼干，即登录凭证）导入本机，工具带 cookie 
 - 未登录/登录失效：HTTP 424 + error_code 40001。
 - size 请求 30 实测只回 20，本工具每页上限按 20。
 
-全程只读：只调订单列表这一个接口，不下单、不付款、不确认收货、
-不申请退款。登录（短信验证码/扫码/滑块）由用户本人在浏览器完成，
+2026-12-21 扩展实测：账号信息、收货地址、优惠券列表同样纯 cookie
+可查；商品搜索、商品详情、收藏、购物车、足迹、物流轨迹需要
+anti_content 签名（error_code 54001），不实现、不绕过。
+
+全程只读：不下单、不付款、不参团、不确认收货、不申请退款、
+不增删地址。登录（短信验证码/扫码/滑块）由用户本人在浏览器完成，
 工具不实现、不绕过。
 """
 
@@ -69,14 +73,14 @@ IMPORT_HINT = (
     "登录（手机号验证码或拼多多 App 扫码），确认订单可见后，"
     "用 cookie 导出扩展导出 mobile.yangkeduo.com 域的完整 cookie"
     "（JSON 数组格式，与闲鱼那次一致），然后导入：\n"
-    "  python3 ~/workspace/custom-connectors/custom.pinduoduo/bin/import_cookie.py < 导出的文件.json\n"
-    "详见 CONNECTOR.md。"
+    "  python3 bin/import_cookie.py < 导出的文件.json\n"
+    "详见 README.md。"
 )
 
 EXPIRED_HINT = (
     "拼多多登录态已失效（接口返回 error_code 40001）。"
     "请在自己电脑的 Chrome 重新登录 mobile.yangkeduo.com，"
-    "重新导出 cookie 并导入（见 CONNECTOR.md）。"
+    "重新导出 cookie 并导入（见 README.md）。"
 )
 
 
@@ -146,7 +150,7 @@ def load_session(path=None):
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except OSError as e:
-        raise AuthError(f"凭证文件 {path} 读取失败：{e}。请重新导入（见 CONNECTOR.md）。")
+        raise AuthError(f"凭证文件 {path} 读取失败：{e}。请重新导入（见 README.md）。")
     cookies = parse_cookie_export(text)
     names = {c["name"] for c in cookies}
     missing = [n for n in ("PDDAccessToken", "pdd_user_id") if n not in names]
@@ -325,6 +329,259 @@ def get_order_detail(order_sn):
         "complete": result["complete"],
         "note": "在已拉取的订单列表里没找到该订单号。"
                 + ("" if result["complete"] else "列表未确认拉全，可能在更早的订单里。"),
+    }
+
+
+def _api_request(method, path, params=None, body=None, referer=REFERER):
+    """带 cookie 直连网页版接口，返回解析后的 JSON。
+
+    2026-12-21 扩展实测：账号信息、收货地址、优惠券列表与订单一样
+    不需要 anti_content（防爬签名参数）；商品搜索、商品详情、收藏、
+    购物车、足迹、物流轨迹则返回 error_code 54001（需要验证码/签名），
+    本工具不实现签名生成，遇到如实报错。
+    """
+    import urllib.parse
+
+    cookies = load_session()
+    values = {c["name"]: str(c.get("value", "")) for c in cookies}
+    params = dict(params or {})
+    params.setdefault("pdduid", values.get("pdd_user_id", ""))
+    url = (
+        "https://mobile.yangkeduo.com" + path + "?"
+        + urllib.parse.urlencode(params)
+    )
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "Origin": "https://mobile.yangkeduo.com",
+        "Referer": referer,
+        "User-Agent": USER_AGENT,
+        "Cookie": "; ".join(
+            f"{c['name']}={c.get('value', '')}" for c in cookies
+        ),
+        "AccessToken": values.get("PDDAccessToken", ""),
+        "token": values.get("PDDAccessToken", ""),
+    }
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json;charset=UTF-8"
+        data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            status, text = resp.status, resp.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as e:
+        status, text = e.code, e.read().decode("utf-8", "ignore")
+    except urllib.error.URLError as e:
+        raise ApiError(f"请求拼多多接口失败（网络错误）：{e.reason}")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        raise ApiError(
+            f"拼多多接口返回非 JSON（HTTP {status}），可能触发了风控验证。"
+            "请先在浏览器确认网页版正常，再重试；本工具不绕过验证码/滑块。"
+        )
+    if isinstance(parsed, dict):
+        error_code = parsed.get("error_code")
+        if error_code == 40001:
+            raise AuthError(EXPIRED_HINT)
+        if error_code == 54001:
+            raise ApiError(
+                "该接口需要 anti_content（防爬签名参数）/验证码"
+                "（error_code 54001），纯 cookie 直连被拒绝。"
+                "本工具不实现签名生成、不绕过验证。"
+            )
+        if error_code:
+            raise ApiError(
+                f"拼多多接口错误 error_code={error_code}"
+                f"{('：' + str(parsed['error_msg'])) if parsed.get('error_msg') else ''}"
+            )
+    if status != 200:
+        raise ApiError(f"拼多多接口 HTTP {status}。")
+    return parsed
+
+
+def user_info():
+    """账号信息（只读）：昵称、头像、性别、是否装有 App。
+
+    接口 api/apollo/user/me/simplify，2026-12-21 实测纯 cookie 可查。
+    不返回 uin 等标识字段。
+    """
+    data = _api_request(
+        "GET", "/proxy/api/api/apollo/user/me/simplify",
+        referer="https://mobile.yangkeduo.com/personal.html",
+    )
+    if not isinstance(data, dict):
+        raise ApiError("账号信息接口返回格式异常。")
+    return {
+        "nickname": data.get("nickname"),
+        "avatar": data.get("avatar"),
+        "gender": data.get("gender"),
+        "has_app": data.get("has_app"),
+    }
+
+
+def summarize_address(item):
+    return {
+        "address_id": item.get("address_id"),
+        "name": item.get("name"),
+        "mobile": item.get("mobile"),
+        "province": item.get("province"),
+        "city": item.get("city"),
+        "district": item.get("district"),
+        "address": item.get("address"),
+        "post_code": item.get("post_code") or None,
+        # 接口实测 is_default 是字符串 '1'/'0'，bool('0') 会误判
+        "is_default": str(item.get("is_default")) in ("1", "true", "True"),
+    }
+
+
+def list_addresses():
+    """收货地址列表（只读）。
+
+    接口 api/origenes/addresses，2026-12-21 实测纯 cookie 可查。
+    返回的是用户自己的地址簿，仅供本人查询，不要外发。
+    """
+    data = _api_request(
+        "GET", "/proxy/api/api/origenes/addresses",
+        referer="https://mobile.yangkeduo.com/addresses.html",
+    )
+    if not isinstance(data, list):
+        raise ApiError("收货地址接口返回格式异常。")
+    return {
+        "count": len(data),
+        "addresses": [summarize_address(a) for a in data if isinstance(a, dict)],
+    }
+
+
+# 优惠券 list_type 取值（2026-12-21 从 query_coupon_list_tab 实测核实）
+COUPON_TYPES = {
+    "平台券全部": 1,
+    "平台券即将过期": 2,
+    "平台券新获得": 3,
+    "平台券推荐好券": 4,
+    "平台券全场通用": 5,
+    "商家券全部": 6,
+    "商家券快过期": 7,
+    "商家券新获得": 8,
+    "多多支付券": 9,
+}
+
+
+def list_coupons(coupon_type="平台券全部", limit=None):
+    """优惠券列表（只读）。
+
+    接口 api/lisbon/query_coupon_list，必须带 list_type（不带返回
+    error_code 40003）；2026-12-21 实测 9 种 list_type 均可查，
+    测试账号当时 9 类均为 0 张，故单张券的字段结构未实测，
+    coupons 原样返回接口对象。
+    coupon_type 可传中文名（见 COUPON_TYPES）或 list_type 数字。
+    """
+    if isinstance(coupon_type, int) or str(coupon_type).isdigit():
+        list_type = int(coupon_type)
+        type_name = next(
+            (k for k, v in COUPON_TYPES.items() if v == list_type),
+            f"list_type={list_type}",
+        )
+    else:
+        list_type = COUPON_TYPES.get(coupon_type)
+        type_name = coupon_type
+        if list_type is None:
+            raise ApiError(
+                f"不支持的优惠券类型：{coupon_type}。可选："
+                + "、".join(COUPON_TYPES)
+            )
+    collected, offset, total, complete = [], None, None, False
+    for page in range(1, 11):
+        if page > 1:
+            time.sleep(PAGE_DELAY_SECONDS)
+        body = {"list_type": list_type, "page": page, "size": 20}
+        if offset:
+            body["offset"] = offset
+        data = _api_request(
+            "POST", "/proxy/api/api/lisbon/query_coupon_list", body=body,
+            referer="https://mobile.yangkeduo.com/coupons.html",
+        )
+        if not isinstance(data, dict):
+            raise ApiError("优惠券接口返回格式异常。")
+        batch = data.get("coupons") or []
+        collected.extend(batch)
+        total = data.get("total_size", total)
+        offset = data.get("offset")
+        if limit is not None and len(collected) >= limit:
+            collected = collected[:limit]
+            complete = not data.get("has_more")
+            break
+        if not data.get("has_more") or not batch:
+            complete = True
+            break
+    return {
+        "coupon_type": type_name,
+        "list_type": list_type,
+        "count": len(collected),
+        "total_size": total,
+        "complete": complete,
+        "coupons": collected,
+    }
+
+
+def search_orders(keyword, limit=None):
+    """在自己的订单里按关键词搜索（只读，本地过滤订单列表）。
+
+    匹配商品名、规格、店铺名、订单号。商品搜索接口本身需要
+    anti_content 签名（实测 error_code 54001），这里搜的是已买订单。
+    """
+    keyword = (keyword or "").strip()
+    if not keyword:
+        raise ApiError("关键词不能为空。")
+    result = list_orders(status="全部")
+    matched = []
+    for order in result["orders"]:
+        haystacks = [order.get("order_sn") or "", order.get("mall_name") or ""]
+        for goods in order.get("goods") or []:
+            haystacks.append(goods.get("goods_name") or "")
+            haystacks.append(goods.get("spec") or "")
+        if any(keyword.lower() in h.lower() for h in haystacks):
+            matched.append(order)
+    if limit is not None:
+        matched = matched[:limit]
+    return {
+        "keyword": keyword,
+        "count": len(matched),
+        "searched_orders": result["count"],
+        "complete": result["complete"],
+        "orders": matched,
+    }
+
+
+def order_stats():
+    """订单统计（只读，本地聚合订单列表）。
+
+    按状态、按月汇总单数与接口金额。金额是接口 order_amount，
+    与实付可能差几分（支付立减等），且含已退款订单，解读时
+    结合 by_status 看。
+    """
+    result = list_orders(status="全部")
+    by_status, by_month = {}, {}
+    total_yuan = 0.0
+    for order in result["orders"]:
+        amount = order.get("order_amount_yuan") or 0
+        total_yuan += amount
+        status = order.get("status") or "未知"
+        bucket = by_status.setdefault(status, {"count": 0, "amount_yuan": 0.0})
+        bucket["count"] += 1
+        bucket["amount_yuan"] = round(bucket["amount_yuan"] + amount, 2)
+        month = (order.get("order_time") or "")[:7] or "未知"
+        bucket = by_month.setdefault(month, {"count": 0, "amount_yuan": 0.0})
+        bucket["count"] += 1
+        bucket["amount_yuan"] = round(bucket["amount_yuan"] + amount, 2)
+    return {
+        "total_orders": result["count"],
+        "complete": result["complete"],
+        "total_amount_yuan": round(total_yuan, 2),
+        "by_status": by_status,
+        "by_month": dict(sorted(by_month.items())),
+        "note": "金额为接口 order_amount 合计，含已退款订单，"
+                "与实付可能差几分；结合 by_status 解读。",
     }
 
 

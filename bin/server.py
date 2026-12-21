@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """启动拼多多订单 MCP server（stdio，只读）。
 
-需要先在 .venv 里装好依赖（见 CONNECTOR.md），用 venv 的 python 运行：
+需要先在 .venv 里装好依赖（见 README.md），用 venv 的 python 运行：
     .venv/bin/python bin/server.py
 """
 

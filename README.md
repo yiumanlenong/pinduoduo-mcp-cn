@@ -1,13 +1,15 @@
 # pinduoduo-mcp-cn（拼多多买家订单只读 MCP，非官方）
 
 让 AI 助手通过 MCP（模型上下文协议，Model Context Protocol）只读查询
-你自己的拼多多买家订单。
+你自己的拼多多买家数据：订单、订单搜索与统计、账号信息、收货地址、
+优惠券。
 
 登录方式是 cookie 导入：你在自己的浏览器里登录拼多多网页版，导出
-完整 cookie 后导入本工具，工具带 cookie 直连网页版订单列表接口
-（`mobile.yangkeduo.com` 的 `order_list_v4`）。
+完整 cookie 后导入本工具，工具带 cookie 直连网页版接口
+（`mobile.yangkeduo.com`，如订单列表 `order_list_v4`）。
 
-只读设计：不下单、不付款、不确认收货、不申请退款。登录时的扫码、
+只读设计：不下单、不付款、不参团、不确认收货、不申请退款、
+不增删地址。登录时的扫码、
 短信验证码、滑块等认证全部由你本人在浏览器里完成，本工具不处理、
 不绕过任何验证码。
 
@@ -28,6 +30,11 @@
 | `auth_status` | 登录凭证导入状态（不回显 cookie 值），可选在线验证登录态 |
 | `list_orders` | 分页查订单，可按全部/待付款/拼团中/待发货/待收货/待评价筛选 |
 | `get_order_detail` | 按订单号查一单（数据来自列表接口，含原始对象） |
+| `search_orders` | 在自己的订单里按关键词搜索（商品名/规格/店铺/订单号，本地过滤） |
+| `order_stats` | 订单统计：总单数、接口金额合计、按状态/按月汇总（本地聚合） |
+| `user_info` | 账号信息（昵称、头像、性别、是否装有 App） |
+| `list_addresses` | 收货地址列表（自己的地址簿，仅供本人查询） |
+| `list_coupons` | 优惠券列表（平台券/商家券/多多支付券，9 种分类） |
 
 ## 安装
 
@@ -71,12 +78,23 @@ MCP server（stdio，标准输入输出）：
 python3 bin/client.py list --limit 10
 python3 bin/client.py list --status 待收货
 python3 bin/client.py detail <订单号>
+python3 bin/client.py search <关键词>
+python3 bin/client.py stats
+python3 bin/client.py user-info
+python3 bin/client.py addresses
+python3 bin/client.py coupons --type 商家券全部
 ```
 
 ## 说明与限制（如实标注）
 
 - 网页版没有公开的订单详情接口，`get_order_detail` 的数据来自列表
-  接口定位该订单，拿不到收货地址、支付明细等详情页独有信息。
+  接口定位该订单，拿不到支付明细等详情页独有信息。
+- 商品搜索、商品详情、收藏、购物车、足迹、物流轨迹经实测需要
+  `anti_content` 签名（接口返回 error_code 54001），纯 cookie
+  直连被拒绝，本工具未实现这些功能（不引入混淆 JS 签名生成器）；
+  账号信息、收货地址、优惠券经实测纯 cookie 可查。
+- 优惠券接口的单张券字段结构未实测（开发时测试账号各类均为 0 张），
+  `coupons` 原样返回接口对象。
 - 接口返回的金额与实际支付可能有小额差异（例如支付立减不体现在
   该字段），核对实付请以订单详情页为准。
 - 状态筛选的取值来自网页版前端代码；开发时测试账号的订单均为终态，
