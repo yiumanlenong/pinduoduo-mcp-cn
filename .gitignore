@@ -1,0 +1,14 @@
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+
+# 登录凭证与个人订单数据绝不入库
+session.json
+cookies*.json
+*.cookie
+auth*.json
+orders*.json
+.pinduoduo-mcp/

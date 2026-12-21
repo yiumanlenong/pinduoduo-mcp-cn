@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pinduoduo-mcp-cn"
+version = "0.1.0"
+description = "拼多多买家订单只读 MCP server（非官方）：cookie 导入后查询订单列表与单笔订单"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["mcp>=1.0"]
+
+[project.scripts]
+pinduoduo-mcp = "pinduoduo_mcp.server:main"
+pinduoduo-import-cookie = "pinduoduo_mcp.import_cookie:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
